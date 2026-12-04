@@ -1,0 +1,14 @@
+# Render reads this file to know how to build and start the website.
+services:
+  - type: web
+    name: fraudguard
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: FRAUD_THRESHOLD
+        value: "0.5"

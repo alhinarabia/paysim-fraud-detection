@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FraudGuard · Transaction Checker</title>
+  <meta name="description" content="Check if a mobile money transaction looks like fraud, using an XGBoost model trained on the PaySim dataset.">
+
+  <!-- Fonts from Google -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+
+  <!-- Our own style file (inside the "static" folder) -->
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+
+  <!-- ============ TOP BAR ============ -->
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a href="/" class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="m8.5 12 2.5 2.5 4.5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </span>
+        FraudGuard
+      </a>
+      <nav class="nav">
+        <a href="#checker">Checker</a>
+        <a href="#how">How it works</a>
+        <a href="#about">About</a>
+      </nav>
+    </div>
+  </header>
+
+  <!-- ============ HERO ============ -->
+  <section class="hero">
+    <div class="container">
+      <p class="eyebrow">Machine learning · XGBoost · PaySim</p>
+      <h1>Is this transaction <span class="hl-safe">safe</span> or <span class="hl-fraud">fraud</span>?</h1>
+      <p class="lead">Type in the details of a mobile money transaction. Our trained model looks at the
+        balances and the amount, and tells you how likely it is to be fraud — in under a second.</p>
+    </div>
+  </section>
+
+  <!-- ============ CHECKER ============ -->
+  <main id="checker" class="container checker">
+
+    {% if not model_ready %}
+    <div class="alert">
+      <strong>The model is not loaded yet.</strong>
+      Put <code>fraud_model.json</code> and <code>preprocess.json</code> inside the <code>model</code> folder.
+      <details><summary>Technical details</summary><code>{{ load_error }}</code></details>
+    </div>
+    {% endif %}
+
+    <div class="grid">
+      <!-- -------- FORM -------- -->
+      <form id="txForm" class="card form-card" novalidate>
+        <div class="card-head">
+          <h2>Transaction details</h2>
+          <div class="examples">
+            <button type="button" class="chip" data-example="safe">Try a normal one</button>
+            <button type="button" class="chip chip-warn" data-example="fraud">Try a suspicious one</button>
+          </div>
+        </div>
+
+        <div class="row two">
+          <label class="field">
+            <span>Transaction type</span>
+            <select name="type" required>
+              {% for t in types %}
+              <option value="{{ t }}" {% if t == 'TRANSFER' %}selected{% endif %}>{{ t.replace('_', ' ').title() }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label class="field">
+            <span>Step (hour) <i class="tip" title="1 step = 1 hour of the simulation (1 to 744).">?</i></span>
+            <input type="number" name="step" min="1" step="1" value="1" required>
+          </label>
+        </div>
+
+        <label class="field">
+          <span>Amount</span>
+          <input type="number" name="amount" min="0" step="0.01" placeholder="e.g. 9839.64" required>
+        </label>
+
+        <fieldset class="group">
+          <legend><span class="dot dot-from"></span>Sender account</legend>
+          <div class="row two">
+            <label class="field">
+              <span>Balance before</span>
+              <input type="number" name="oldbalanceOrg" min="0" step="0.01" placeholder="0.00" required>
+            </label>
+            <label class="field">
+              <span>Balance after</span>
+              <input type="number" name="newbalanceOrig" min="0" step="0.01" placeholder="0.00" required>
+            </label>
+          </div>
+        </fieldset>
+
+        <fieldset class="group">
+          <legend><span class="dot dot-to"></span>Receiver account</legend>
+          <div class="row two">
+            <label class="field">
+              <span>Balance before</span>
+              <input type="number" name="oldbalanceDest" min="0" step="0.01" placeholder="0.00" required>
+            </label>
+            <label class="field">
+              <span>Balance after</span>
+              <input type="number" name="newbalanceDest" min="0" step="0.01" placeholder="0.00" required>
+            </label>
+          </div>
+        </fieldset>
+
+        <p class="diff-hint">Sender balance mismatch: <b id="diffValue" class="mono">0.00</b>
+          <i class="tip" title="New balance minus (old balance minus amount). In real life this should be 0. Your notebook calls this origin_diff.">?</i></p>
+
+        <p id="formError" class="form-error" role="alert"></p>
+
+        <button type="submit" class="btn" id="submitBtn" {% if not model_ready %}disabled{% endif %}>
+          <span class="btn-label">Check transaction</span>
+          <span class="spinner" aria-hidden="true"></span>
+        </button>
+      </form>
+
+      <!-- -------- RESULT -------- -->
+      <section class="card result-card" id="result" aria-live="polite">
+        <div class="result-empty" id="resultEmpty">
+          <div class="empty-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="40" height="40"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m20 20-4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          </div>
+          <h3>Waiting for a transaction</h3>
+          <p>Fill the form or press one of the example buttons, then click <b>Check transaction</b>.</p>
+        </div>
+
+        <div class="result-full" id="resultFull" hidden>
+          <p class="result-label">Fraud probability</p>
+          <div class="gauge">
+            <svg viewBox="0 0 200 110" class="gauge-svg">
+              <path class="gauge-track" d="M15 100 A85 85 0 0 1 185 100" />
+              <path class="gauge-fill" id="gaugeFill" d="M15 100 A85 85 0 0 1 185 100" />
+            </svg>
+            <div class="gauge-value mono" id="probValue">0%</div>
+          </div>
+
+          <div class="verdict" id="verdict">
+            <span class="verdict-icon" id="verdictIcon"></span>
+            <div>
+              <h3 id="verdictTitle">—</h3>
+              <p id="verdictText">—</p>
+            </div>
+          </div>
+
+          <dl class="facts">
+            <div><dt>Decision line</dt><dd class="mono" id="thresholdValue">50%</dd></div>
+            <div><dt>Balance mismatch</dt><dd class="mono" id="diffResult">0.00</dd></div>
+          </dl>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- ============ HOW IT WORKS ============ -->
+  <section id="how" class="container section">
+    <h2 class="section-title">How it works</h2>
+    <ol class="steps">
+      <li>
+        <span class="step-num">01</span>
+        <h3>You enter the details</h3>
+        <p>Type, amount, and the balances of the sender and receiver before and after the transaction.</p>
+      </li>
+      <li>
+        <span class="step-num">02</span>
+        <h3>We prepare the numbers</h3>
+        <p>The server calculates the balance mismatch and scales every value the same way it was done during training.</p>
+      </li>
+      <li>
+        <span class="step-num">03</span>
+        <h3>The model decides</h3>
+        <p>An XGBoost model with 500 decision trees votes and returns a fraud probability from 0% to 100%.</p>
+      </li>
+    </ol>
+  </section>
+
+  <!-- ============ ABOUT ============ -->
+  <section id="about" class="container section about">
+    <div>
+      <h2 class="section-title">About the project</h2>
+      <p>This model was trained on <b>PaySim</b>, a simulated mobile money dataset with about 6.3 million
+        transactions, where only around 0.13% are fraud. Because fraud is so rare, the model uses
+        <code>scale_pos_weight</code> to pay extra attention to fraud cases.</p>
+      <p class="muted">This is a student learning project. It is not financial advice and should not be used to make real decisions about real people's money.</p>
+    </div>
+    <ul class="stack">
+      <li>Python</li><li>Pandas</li><li>scikit-learn</li><li>XGBoost</li><li>Flask</li><li>Render</li>
+    </ul>
+  </section>
+
+  <footer class="footer">
+    <div class="container">Made with Python & Flask · FraudGuard</div>
+  </footer>
+
+  <!-- Our JavaScript file (inside the "static" folder) -->
+  <script src="{{ url_for('static', filename='script.js') }}"></script>
+</body>
+</html>
