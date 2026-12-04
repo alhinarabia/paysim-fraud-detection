@@ -4,8 +4,7 @@ A website that uses a machine-learning model (XGBoost) to check if a mobile mone
 transaction looks like **fraud** or **safe**. Trained on the
 [PaySim dataset](https://www.kaggle.com/datasets/ealaxi/paysim1).
 
-**Live demo:** _paste your Render link here after deploying_
-
+**Live demo:**(https://paysim-fraud-detection-tckz.onrender.com)
 ## Project folders
 
 ```
